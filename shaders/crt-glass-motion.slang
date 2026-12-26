@@ -1,26 +1,23 @@
 #version 450
 
 /*
-   CRT glass, moving with the device
-   Last pass for CRT presets. Adds a soft hotspot of room light on the curved glass, the way a real tube had on top
-   of the phosphors. The light follows the same law as the glare of libretro's handheld/glare.slang (a gaussian that
-   pulls the picture toward white, spread 0.25 screen heights, strength 0.08: the library's 0.15 looks like a lamp) and adds the tube's own parts: it stays
-   inside the curved outline, and it slides when the handheld is tilted (accelerometer) or turned (gyroscope,
-   through motion-state.slang). The picture itself is never shifted or filtered, so pixels stay exactly where the
-   integer scaling and the CRT passes put them; only light is added on top. Everything here can be switched off
-   with "CRT glass" (ZGM_ENABLE), or just set Glow strength to 0.
+   Screen glass, moving with the device
+   Last pass of a preset. Adds the soft reflection of a room light on the glass (or on the plastic window of a handheld), over the
+   picture. The picture itself is never shifted or filtered, so pixels stay exactly where the integer scaling and the passes before
+   put them. Off with ZGM_ENABLE, or strength 0.
 
-   Geometry: on a convex screen the reflection sits where the glass normal bisects the light and the eye, and the
-   normal turns with the device, so the reflection slides the opposite way to the turn. Tilt comes from the change
-   of the gravity vector since the rest pose RetroArch captured when the sensors came on (AccelerometerRest);
-   yaw, which gravity cannot show, comes from the gyroscope state kept in the alpha channel by motion-state.slang.
+   Light: a reflection adds light to what the screen emits, it does not replace it. So it is added in linear light, as a share of
+   the screen's white: visible over black, nearly gone over a bright picture, and it never greys the picture out.
+
+   Geometry: on a convex screen the reflection sits where the glass normal bisects the light and the eye, and the normal turns with
+   the device, so the reflection slides the opposite way to the turn. The turn comes smoothed from motion-state.slang ("MOTION"). The
+   slide eases into its limit instead of stopping dead.
 
    Axes: the sensor values must already be in screen axes (x right, y up). RetroArch does that with
    Settings > Input > Sensor Orientation; on a landscape handheld whose sensors are mounted in portrait (AYN Thor)
    set it to 90 degrees instead of Auto, which only decides once and only after the device has been tilted.
 
-   Needs RetroArch with the Gyroscope/Accelerometer/AccelerometerRest uniforms (nightly after 2026-03) and
-   Settings > Input > "Auxiliary Sensor Input" on. Without them the glow simply stays put.
+   Setup (tools/make_preset.py writes it): the last pass of the picture has alias = "ZGMPicture", then motion-state.slang, then this.
    License: CC0 / public domain.
 */
 
@@ -33,13 +30,8 @@ layout(push_constant) uniform Push
 layout(std140, set = 0, binding = 0) uniform UBO
 {
    mat4 MVP;
-#ifdef _HAS_SENSOR_UNIFORMS
-   vec3 Gyroscope;
-   vec3 Accelerometer;
-   vec3 AccelerometerRest;
-#endif
    float ZGM_ENABLE;
-   float ZGM_INTENSITY;
+   float ZGM_STRENGTH;
    float ZGM_SIZE;
    float ZGM_LIGHT_X;
    float ZGM_LIGHT_Y;
@@ -66,20 +58,20 @@ layout(std140, set = 0, binding = 0) uniform UBO
    float sborder;
 } global;
 
-#pragma parameter ZGM_ENABLE    "=== CRT glass glow, moving with the device (OFF/ON) ===" 1.0 0.0 1.0 1.0
-#pragma parameter ZGM_INTENSITY "      Glow strength (how far it pulls toward white)" 0.08 0.0 1.0 0.01
-#pragma parameter ZGM_SIZE      "      Glow spread (screen heights)" 0.25 0.05 1.0 0.01
-#pragma parameter ZGM_LIGHT_X   "      Resting position X (0 = left, 1 = right)" 0.35 -0.5 1.5 0.01
-#pragma parameter ZGM_LIGHT_Y   "      Resting position Y (0 = top, 1 = bottom)" 0.35 -0.5 1.5 0.01
+#pragma parameter ZGM_ENABLE    "=== Glass reflection, moving with the device (OFF/ON) ===" 1.0 0.0 1.0 1.0
+#pragma parameter ZGM_STRENGTH  "      Reflection strength (% of white, linear light)" 0.20 0.0 5.0 0.05
+#pragma parameter ZGM_SIZE      "      Glow spread (screen heights)" 0.28 0.05 1.0 0.01
+#pragma parameter ZGM_LIGHT_X   "      Resting position X (0 = left, 1 = right)" 0.23 -0.5 1.5 0.01
+#pragma parameter ZGM_LIGHT_Y   "      Resting position Y (0 = top, 1 = bottom)" 0.20 -0.5 1.5 0.01
 #pragma parameter ZGM_WINDOW    "      Window-shaped instead of a plain glow" 0.0 0.0 1.0 0.1
 #pragma parameter ZGM_WARM      "      Warm tint" 0.25 0.0 1.0 0.05
 #pragma parameter ZGM_RIM       "      Glass edge sheen" 0.20 0.0 2.0 0.05
-#pragma parameter ZGM_LIFT      "      Black lift from room light" 0.004 0.0 0.05 0.001
+#pragma parameter ZGM_LIFT      "      Black lift from room light (% of white)" 0.02 0.0 1.0 0.01
 #pragma parameter ZGM_DITHER    "      Dither (hides banding in the gradient)" 1.0 0.0 2.0 0.05
 #pragma parameter ZGM_TILT_GAIN "== MOTION == Tilt (accelerometer) gain" 1.0 0.0 4.0 0.05
-#pragma parameter ZGM_YAW_GAIN  "      Turn (gyroscope) gain" 0.60 0.0 4.0 0.05
-#pragma parameter ZGM_RANGE     "      Slide per radian (screen widths)" 0.60 0.1 4.0 0.05
-#pragma parameter ZGM_LIMIT     "      Furthest it may slide" 0.40 0.05 1.5 0.01
+#pragma parameter ZGM_YAW_GAIN  "      Turn (gyroscope) gain" 0.50 0.0 4.0 0.05
+#pragma parameter ZGM_RANGE     "      Slide per radian (screen widths)" 0.30 0.1 4.0 0.05
+#pragma parameter ZGM_LIMIT     "      Furthest it may slide" 0.14 0.02 1.5 0.01
 #pragma parameter ZGM_FLIP_X    "      Invert horizontal slide" 0.0 0.0 1.0 1.0
 #pragma parameter ZGM_FLIP_Y    "      Invert vertical slide" 0.0 0.0 1.0 1.0
 #pragma parameter ZGM_DEBUG_X   "      Test: turn the glass normal sideways (radians)" 0.0 -0.6 0.6 0.02
@@ -109,7 +101,8 @@ void main()
 #pragma stage fragment
 layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 FragColor;
-layout(set = 0, binding = 2) uniform sampler2D Source;
+layout(set = 0, binding = 2) uniform sampler2D ZGMPicture;
+layout(set = 0, binding = 3) uniform sampler2D MOTION;
 
 // Same warp and corner fade as crt-guest-advanced (deconvergence.slang): 1 inside the curved screen, 0 outside it.
 vec2 warp(vec2 pos)
@@ -157,33 +150,21 @@ float roundBox(vec2 p, vec2 halfSize, float r)
 
 void main()
 {
-   vec4 s = texture(Source, vTexCoord);
-   vec3 col = s.rgb;
+   vec3 col = texture(ZGMPicture, vTexCoord).rgb;
+   vec4 motion = texelFetch(MOTION, ivec2(0, 0), 0);        // xy = tilt, z = yaw (radians)
+   vec2 yawTurn = texelFetch(MOTION, ivec2(1, 0), 0).zw;    // yaw as a turn of the glass normal
 
    if (global.ZGM_ENABLE > 0.5)
    {
       // How far the glass normal has turned, in screen axes (x right, y up), radians.
       vec2 turn = vec2(global.ZGM_DEBUG_X, global.ZGM_DEBUG_Y);
 
-#ifdef _HAS_SENSOR_UNIFORMS
-      vec3 a = global.Accelerometer;
-      vec3 r = global.AccelerometerRest;
-      if (length(a) > 0.3)
-      {
-         vec3 au = normalize(a);
-         vec3 ru = (length(r) > 0.3) ? normalize(r) : au;
-         // Rotation of the device since the rest pose, as far as gravity can tell: a' x r.
-         vec3 d = cross(au, ru);
-         turn += global.ZGM_TILT_GAIN * vec2(d.y, -d.x);
-         // Yaw about the gravity axis, from the gyroscope state carried in alpha.
-         vec3 down = -au;
-         turn += global.ZGM_YAW_GAIN * s.a * vec2(down.y, -down.x);
-      }
-#endif
+      turn += global.ZGM_TILT_GAIN * motion.xy + global.ZGM_YAW_GAIN * yawTurn;
 
       // The glow slides against the turn. Convert to texture space (y down).
       vec2 shift = -turn * global.ZGM_RANGE;
-      shift = clamp(shift, vec2(-global.ZGM_LIMIT), vec2(global.ZGM_LIMIT));
+      float reach = length(shift);
+      if (reach > 1e-5) shift *= global.ZGM_LIMIT * tanh(reach / global.ZGM_LIMIT) / reach;
       shift.y = -shift.y;
       if (global.ZGM_FLIP_X > 0.5) shift.x = -shift.x;
       if (global.ZGM_FLIP_Y > 0.5) shift.y = -shift.y;
@@ -208,19 +189,18 @@ void main()
 
       vec3 tint = mix(vec3(1.0), vec3(1.0, 0.90, 0.74), global.ZGM_WARM);
       float inside = screenMask(vTexCoord);
-      // Like glare.slang: the picture is pulled toward the light's colour by the glow, so bright pixels stay bright and black rises.
-      float k = inside * global.ZGM_INTENSITY * (refl * (1.0 + rim) + rim * 0.5);
-      col = mix(col, tint, clamp(k, 0.0, 0.85)) + inside * tint * global.ZGM_LIFT;
+      float k = inside * 0.01 * (global.ZGM_STRENGTH * (refl * (1.0 + rim) + rim * 0.5) + global.ZGM_LIFT);
+      col = pow(pow(max(col, vec3(0.0)), vec3(2.2)) + k * tint, vec3(1.0 / 2.2));
       col += inside * triangularDither(gl_FragCoord.xy) * (global.ZGM_DITHER / 255.0);
    }
 
    if (global.ZGM_SHOW_STATE > 0.5)
    {
-      // yaw state carried in alpha, +-1 rad; green = positive, red = negative
+      // yaw state, +-1 rad; green = positive, red = negative
       vec2 px = vTexCoord * param.OutputSize.xy;
       if (px.y > 20.0 && px.y < 44.0 && px.x > 20.0 && px.x < 420.0)
       {
-         float mid = 220.0, v = clamp(s.a, -1.0, 1.0) * 200.0, x = px.x - mid;
+         float mid = 220.0, v = clamp(motion.z, -1.0, 1.0) * 200.0, x = px.x - mid;
          col = vec3(0.1);
          if ((v >= 0.0 && x >= 0.0 && x <= v) || (v < 0.0 && x <= 0.0 && x >= v)) col = (v >= 0.0) ? vec3(0.1, 0.9, 0.2) : vec3(0.95, 0.2, 0.2);
          if (abs(x) < 1.0) col = vec3(1.0);

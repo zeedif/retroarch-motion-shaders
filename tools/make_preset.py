@@ -35,6 +35,25 @@ def parse(path):
     return items, ref
 
 
+def motion_spec(n, device_motion_root):
+    """The keys of the two motion passes after n passes. The glass pass reads the picture by name: the 2 x 1 state pass sits between them."""
+    m0, m1 = n, n + 1
+    return [
+        ('alias%d' % (n - 1), 'ZGMPicture'),
+        ('shader%d' % m0, posixpath.join(device_motion_root, 'shaders/motion-state.slang')),
+        ('alias%d' % m0, 'MOTION'),
+        ('filter_linear%d' % m0, 'false'),
+        ('float_framebuffer%d' % m0, 'true'),
+        ('scale_type%d' % m0, 'absolute'),
+        ('scale_x%d' % m0, '2'),
+        ('scale_y%d' % m0, '1'),
+        ('shader%d' % m1, posixpath.join(device_motion_root, 'shaders/crt-glass-motion.slang')),
+        ('filter_linear%d' % m1, 'false'),
+        ('scale_type%d' % m1, 'viewport'),
+        ('scale%d' % m1, '1.0'),
+    ]
+
+
 def build(base, slang_root, device_slang_root, device_motion_root=None, sets=(), set_from=(), motion=False, motion_set=()):
     base_rel = base.replace('\\', '/')
     items, ref = parse(os.path.join(slang_root, base_rel))
@@ -74,27 +93,23 @@ def build(base, slang_root, device_slang_root, device_motion_root=None, sets=(),
     if motion:
         if not device_motion_root:
             raise SystemExit('motion needs device_motion_root')
-        m0, m1 = n, n + 1
         d['shaders'] = str(n + 2)
-        spec = [
-            ('shader%d' % m0, posixpath.join(device_motion_root, 'shaders/motion-state.slang')),
-            ('alias%d' % m0, 'MOTION'),
-            ('filter_linear%d' % m0, 'false'),
-            ('float_framebuffer%d' % m0, 'true'),
-            ('scale_type%d' % m0, 'viewport'),
-            ('scale%d' % m0, '1.0'),
-            ('shader%d' % m1, posixpath.join(device_motion_root, 'shaders/crt-glass-motion.slang')),
-            ('filter_linear%d' % m1, 'false'),
-            ('scale_type%d' % m1, 'viewport'),
-            ('scale%d' % m1, '1.0'),
-        ]
-        for k, v in spec:
+        if d.get('alias%d' % (n - 1)):
+            raise SystemExit('%s: the last pass already has an alias' % base)
+        for k, v in motion_spec(n, device_motion_root):
             if k not in d:
                 order.append(k)
             d[k] = v
 
     keys = ['shaders'] + [k for k in order if k != 'shaders']
     return ''.join('%s = "%s"\n' % (k, d[k]) for k in keys)
+
+
+def motion_passes(text, device_motion_root):
+    """Append the two motion passes to preset text that build() did not make."""
+    n = int(re.search(r'^shaders = "(\d+)"', text, re.M).group(1))
+    text = re.sub(r'^shaders = "\d+"', 'shaders = "%d"' % (n + 2), text, count=1, flags=re.M)
+    return text + ''.join('%s = "%s"\n' % kv for kv in motion_spec(n, device_motion_root))
 
 
 def main():
