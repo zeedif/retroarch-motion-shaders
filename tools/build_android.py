@@ -26,7 +26,8 @@ MOT = '/storage/emulated/0/RetroArch/shaders/zeedif'
 # on a ~320 ppi screen the Lottes triad mask (shadowMask 1) drowns the scanlines in a dot pattern, the CGWG mask (0) keeps the beam structure.
 # No BP: the user's -18 crushed the shadows (Raise Black Level, negative = clip). The light the mask and scanlines take is given back by
 # gamma_c (hue kept, white cannot clip), a little more boost on bright pixels and a wider beam for the weaker colour channels.
-CRT_COMMON = ['CP=2.000000', 'gamma_c=1.100000', 'brightboost1=1.200000', 'scans=0.300000', 'GAMMA_INPUT=2.450000', 'gamma_out=2.400000', 'scangamma=2.400000',
+# Colour comes from tv-color.slang, which takes the place of the chain's second (empty) pass, so the chain's own profile is off (CP = -1).
+CRT_COMMON = ['CP=-1.000000', 'gamma_c=1.100000', 'brightboost1=1.200000', 'scans=0.300000', 'GAMMA_INPUT=2.450000', 'gamma_out=2.400000', 'scangamma=2.400000',
               'shadowMask=0.000000', 'maskstr=0.400000',
               # tube curvature, the numbers crt-lottes uses; set warpX/warpY to 0 for a flat screen, up to 0.25 for a rounder one
               'warpX=0.031000', 'warpY=0.041000', 'csize=0.020000']
@@ -41,11 +42,15 @@ def write(rel, text):
 
 
 def crt(base, sets):
-    return build(base, SLANG, DEV, MOT, sets=sets, motion=True)
+    text, n = re.subn(r'^shader1 = ".*/stock\.slang"$', 'shader1 = "%s/shaders/tv-color.slang"' % MOT, build(base, SLANG, DEV, MOT, sets=sets, motion=True), flags=re.M)
+    if n != 1:
+        raise SystemExit('%s: pass 1 is no longer an empty one' % base)
+    return text
 
 
 # --- CRT consoles: composite for NES/SNES, a sharper non-NTSC chain for N64/PS1 ---
-write('Nestopia/Nestopia.slangp', crt('crt/crt-guest-advanced-ntsc.slangp', CRT_COMMON + ['ntsc_phase=3.000000']))
+# NES: set the core's palette to Consumer. It is already decoded as a television would, so only the phosphors are left to do here.
+write('Nestopia/Nestopia.slangp', crt('crt/crt-guest-advanced-ntsc.slangp', CRT_COMMON + ['ntsc_phase=3.000000', 'ZGM_TV_DECODER=0.000000']))
 write('Snes9x/Snes9x.slangp', crt('crt/crt-guest-advanced-ntsc.slangp', CRT_COMMON + ['ntsc_phase=1.000000']))
 N64 = crt('crt/crt-guest-advanced.slangp', CRT_COMMON)
 write('ParaLLEl N64/ParaLLEl N64.slangp', N64)
