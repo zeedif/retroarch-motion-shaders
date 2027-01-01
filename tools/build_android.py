@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the presets used on the AYN Thor (RetroArch aarch64, Vulkan driver) into presets/android/.
+"""Generate the presets used on the AYN Thor and the Anbernic RG406H (RetroArch aarch64, Vulkan driver) into presets/android/.
 
 usage: build_android.py <local clone of libretro/slang-shaders> [out dir]
 
@@ -11,10 +11,11 @@ Layout it writes mirrors RetroArch's config dir, so the files can be pushed as t
   <out>/SwanStation/SwanStation.slangp
   <out>/Gambatte/gb.slangp, gbc.slangp     content-directory level (one core, two folders)
   <out>/mGBA/gba.slangp, gbc.slangp        gbc is only for Kirby Tilt 'n' Tumble (MBC7), which Gambatte cannot load
+  <out>/../android-light/                  N64 and PS1 for weaker GPUs (Anbernic RG406H, Mali-G57); everything else runs there as it is
 """
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_preset import build, motion_passes
+from make_preset import build
 
 SLANG = sys.argv[1]
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'presets', 'android')
@@ -43,67 +44,55 @@ def crt(base, sets):
     return build(base, SLANG, DEV, MOT, sets=sets, motion=True)
 
 
-# Where the light rests (x, y from the top left): the defaults of crt-glass-motion.slang, repeated for the library's own shimmer.
-LIGHT_REST = 0.23, 0.20
-
-
-# --- Game Boy family ---
-# The shadow passes come from tools/patch_handheld.py (rest-relative tilt, more travel); their output dir is MOT/handheld-motion.
-HM = MOT + '/handheld-motion'
-
-
-def patched(text):
-    text = text.replace(DEV + '/handheld/shaders/gameboy/shader-files/', HM + '/gameboy/')
-    return text.replace(DEV + '/handheld/shaders/pixel_transparency/', HM + '/pixel_transparency/')
-
-
 # --- CRT consoles: composite for NES/SNES, a sharper non-NTSC chain for N64/PS1 ---
 write('Nestopia/Nestopia.slangp', crt('crt/crt-guest-advanced-ntsc.slangp', CRT_COMMON + ['ntsc_phase=3.000000']))
 write('Snes9x/Snes9x.slangp', crt('crt/crt-guest-advanced-ntsc.slangp', CRT_COMMON + ['ntsc_phase=1.000000']))
 N64 = crt('crt/crt-guest-advanced.slangp', CRT_COMMON)
 write('ParaLLEl N64/ParaLLEl N64.slangp', N64)
 write('Mupen64Plus-Next/Mupen64Plus-Next.slangp', N64)
-write('SwanStation/SwanStation.slangp', crt('crt/crt-guest-advanced.slangp', CRT_COMMON))
+write('SwanStation/SwanStation.slangp', N64)
+# The same look from guest's fast chain: on a Mali-G57 at 960 x 720 the full one holds neither N64 nor PS1 at full speed.
+LIGHT = crt('crt/crt-guest-advanced-fast.slangp', CRT_COMMON)
+write('../android-light/ParaLLEl N64/ParaLLEl N64.slangp', LIGHT)
+write('../android-light/SwanStation/SwanStation.slangp', LIGHT)
 
+# --- Game Boy: the Pocket (MGB) ---
+# The dot-matrix shader comes from tools/patch_handheld.py (rest-relative tilt); its output dir is MOT/handheld-motion.
+# Colours: the background of the palette picture is the switched-off screen BGB measured on a real Pocket (#C2CFA8), and the other values were tuned
+# on a test ROM until the average of each shade, gaps and shadow included, met its measured one: ADBF92, 96A67C, 727E64, 5A635C.
 # Shadow look and reach are the library's (its largest offset is 2.0 + 2.0 = 4 units); how the offset follows the console is the physical lamp model of
 # tools/patch_handheld.py: the resting offset comes from the lamp and the orientation of gravity (so no fixed X/Y offset), and it can swing both ways
 # (4 units at most either way). ZGM_TILT_FULL: a tilt of that many degrees counts as a quarter turn of the light.
-SHADOW = 'shadow_offset_x=0.0', 'shadow_offset_y=0.0', 'shadow_max_offset=4.0'
-SHADOW_PT = 'PT_SHADOW_MOTION_X=0.0', 'PT_SHADOW_MOTION_Y=0.0', 'PT_SHADOW_MAX_OFFSET=4.0'
 # The glass reflection is in the chain but off until it is switched on in the shader menu (ZGM_ENABLE).
-GB = patched(build('handheld/gameboy.slangp', SLANG, DEV, MOT, motion=True,
-                   sets=['color_toggle=1.000000', 'palette=2.000000', 'response_time=0.333000', 'integer_mode=1.000000',
-                         'ZGM_TILT_FULL=20.0', 'ZGM_ENABLE=0', *SHADOW]))
+GB = build('handheld/gameboy.slangp', SLANG, DEV, MOT, motion=True,
+           sets=['color_toggle=0.000000', 'palette=0.000000', 'COLOR_PALETTE=%s/shaders/pocket-palette.png' % MOT,
+                 'contrast=0.68', 'baseline_alpha=0.10', 'grey_balance=3.9', 'response_time=0.333000', 'integer_mode=1.000000',
+                 'shadow_offset_x=0.0', 'shadow_offset_y=0.0', 'shadow_max_offset=4.0', 'ZGM_TILT_FULL=20.0', 'ZGM_ENABLE=0'])
+GB = GB.replace(DEV + '/handheld/shaders/gameboy/shader-files/', MOT + '/handheld-motion/gameboy/')
 write('Gambatte/gb.slangp', GB)
 
-# GBC: reflective LCD, so no white backlight look: subpixel LCD, then "transparent" light pixels with their drop shadow (it shifts with the
-# tilt). The library's sunlight_shimmer-authentic_gbc_fast chain; the shimmer itself starts off, with only its glare once switched on.
-GBC = patched(build('presets/pixel_transparency/sunlight_shimmer-authentic_gbc_fast.slangp', SLANG, DEV, None,
-                    sets=['PT_SHADOW_ENABLE=1.000000', 'PT_SHADOW_MOTION=1.000000',
-                          'PT_PALETTE=1.000000', 'PT_POLARIZER=0.000000', 'PT_HIGHLIGHTS=0.000000',   # warm backing, as in the author's frontlit preset
-                          'PT_SUNLIGHT_ENABLE=0', 'PT_RAINBOW_ENABLE=0', 'PT_GLARE_ENABLE=1',
-                          'PT_LIGHT_X=%.2f' % LIGHT_REST[0], 'PT_LIGHT_Y=%.2f' % LIGHT_REST[1], 'PT_GLARE_INTENSITY=0.05', 'PT_LIGHT_RANGE=0.10',
-                          'ZGM_TILT_FULL=20.0', *SHADOW_PT]))
+
+# --- Game Boy Color and GBA: a reflective TFT, all in this repository's shaders. The core's colour correction and frame blending must be off. ---
+def tft(panel, **params):
+    passes = [
+        ('lcd-response', 'LCDResponse', [('float_framebuffer', 'true'), ('scale_type', 'source'), ('scale', '1.0')]),
+        ('motion-state', 'MOTION', [('float_framebuffer', 'true'), ('scale_type', 'absolute'), ('scale_x', '2'), ('scale_y', '1')]),
+        ('reflective-tft', 'ZGMPicture', [('scale_type', 'viewport'), ('scale', '1.0')]),
+        ('crt-glass-motion', None, [('scale_type', 'viewport'), ('scale', '1.0')])]
+    lines = [('shaders', len(passes))]
+    for n, (name, alias, keys) in enumerate(passes):
+        lines.append(('shader%d' % n, '%s/shaders/%s.slang' % (MOT, name)))
+        if alias:
+            lines.append(('alias%d' % n, alias))
+        lines += [('filter_linear%d' % n, 'false')] + [('%s%d' % (k, n), v) for k, v in keys]
+    lines += [('ZGM_TFT_PANEL', panel)] + list(params.items())
+    return ''.join('%s = "%s"\n' % kv for kv in lines)
+
+
+GBC = tft(0, ZGM_ENABLE=0)
 write('Gambatte/gbc.slangp', GBC)
 write('mGBA/gbc.slangp', GBC)
-
-
-# --- GBA: response time, BGR subpixel LCD (gamma 2.6 as nfp0 suggests for the AGB-001), Pokefan531's colour LUT after it, glass ---
-def gba(darken, gamma):
-    return '\n'.join([
-        'shaders = "3"',
-        'shader0 = "%s/motionblur/shaders/response-time.slang"' % DEV, 'filter_linear0 = "false"',
-        'shader1 = "%s/lcd-cgwg/lcd-grid-v2.slang"' % HM, 'filter_linear1 = "false"', 'scale_type1 = "viewport"',
-        'shader2 = "%s/handheld/shaders/color/gba-color.slang"' % DEV, 'filter_linear2 = "false"',
-        'response_time = "0.333"',
-        'RSUBPIX_R = "1"', 'RSUBPIX_G = "0"', 'RSUBPIX_B = "0"', 'GSUBPIX_R = "0"', 'GSUBPIX_G = "1"', 'GSUBPIX_B = "0"',
-        'BSUBPIX_R = "0"', 'BSUBPIX_G = "0"', 'BSUBPIX_B = "1"',
-        'gain = "1.0"', 'gamma = "%s"' % gamma, 'blacklevel = "0"', 'ambient = "0"', 'BGR = "1"',
-        'profile = "1"', 'darken_screen = "%s"' % darken,
-        ''])
-
-
-# LCD gamma 2.6 alone gives the unlit AGB-001 look: nfp0 chose it to match darken_screen 0.5 without the LCD pass, so using both darkens twice.
-GBA = motion_passes(gba('0.0', '2.6'), MOT)
+# The GBA photographs with deeper stripes and wider gaps between rows than the GBC; the light goes down so that their crests do not clip.
+GBA = tft(1, ZGM_TFT_STRIPES='0.70', ZGM_TFT_ROWS='0.30', ZGM_TFT_LIGHT='0.70')
 write('GBA DS/gba.slangp', GBA)   # mGBA with a second screen; RetroArch runs the preset on both
 write('mGBA/gba.slangp', GBA)   # for every game: the sources found no systematic palette change in later games
